@@ -1,3 +1,19 @@
+<!-- workline
+sources:
+  - bin/proton-drive-backup.sh
+  - bin/proton-drive-backup-check.sh
+  - bin/proton-drive-find.sh
+  - lib/common.sh
+  - install.sh
+  - config/backup.conf.example
+  - config/mappings.conf.example
+  - examples/notify-ntfy.sh
+  - systemd/proton-drive-backup.service
+  - systemd/proton-drive-backup.timer
+  - systemd/proton-drive-backup-check.service
+  - systemd/proton-drive-backup-check.timer
+checked: b934c55
+-->
 # proton-drive-backup
 
 Scheduled backup of local folders to Proton Drive on Linux, built on the
