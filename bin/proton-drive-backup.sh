@@ -190,6 +190,19 @@ done < "$MAPPINGS_FILE"
 log "CONFIG: ${#MAP_KEYS[@]} explicit mapping(s), catch-all='${CATCHALL_DEST:-none}', root='${ROOTFILES_DEST:-none}'"
 
 # Destination declared for a folder name. Non-zero if there is none.
+# fill_name TEMPLATE NAME: TEMPLATE with each %name% replaced by NAME, taken
+# literally. Not ${TEMPLATE//%name%/$NAME}: from bash 5.2 on, an unquoted '&'
+# in that replacement stands for the matched text, so 'Tom & Jerry' would
+# become 'Tom %name% Jerry'. This loop gives the same result on every bash.
+fill_name() {
+    local tpl="$1" name="$2" out=""
+    while [[ "$tpl" == *"%name%"* ]]; do
+        out+="${tpl%%"%name%"*}$name"
+        tpl="${tpl#*"%name%"}"
+    done
+    printf '%s' "$out$tpl"
+}
+
 lookup_dest() {
     local name="$1" i
     for i in "${!MAP_KEYS[@]}"; do
@@ -218,7 +231,7 @@ for entry in "$SOURCE_ROOT"/*; do
     if dest="$(lookup_dest "$name")"; then
         :
     elif [ -n "$CATCHALL_DEST" ]; then
-        dest="${CATCHALL_DEST//%name%/$name}"
+        dest="$(fill_name "$CATCHALL_DEST" "$name")"
     else
         log "SKIP: '$name' has no mapping and there is no catch-all rule."
         SKIPPED_REPORT="$SKIPPED_REPORT
@@ -274,7 +287,7 @@ if [ -n "$ONLY" ]; then
     if only_dest="$(lookup_dest "$only_top")"; then
         :
     elif [ -n "$CATCHALL_DEST" ]; then
-        only_dest="${CATCHALL_DEST//%name%/$only_top}"
+        only_dest="$(fill_name "$CATCHALL_DEST" "$only_top")"
     else
         log "ERROR: --only: '$only_top' has no mapping and there is no catch-all rule."
         echo "--only: '$only_top' has no mapping and there is no catch-all rule" >&2
