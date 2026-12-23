@@ -2,3 +2,5 @@
 mappings.conf
 backup.conf
 *.log
+# The tests' JUnit report
+junit.xml

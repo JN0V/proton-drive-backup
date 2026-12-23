@@ -1,0 +1,12 @@
+# What the test command needs on the runner, before workline's roles run it.
+# Bash and jq are already there; bats is not.
+name: workline setup
+description: Installs bats, the runner of the tests in test/.
+runs:
+  using: composite
+  steps:
+    - name: bats
+      shell: bash
+      run: |
+        command -v bats >/dev/null ||
+          { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends bats; }

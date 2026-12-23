@@ -12,6 +12,12 @@ routing:
     pre-push: [committer, documentalist]
     merge-request: [committer, documentalist, reviewer]
 roles:
+  tester:
+    settings:
+      # The tests in test/*.bats: each runs the real scripts with a throwaway
+      # HOME and a stub proton-drive. The report goes through stdout: bats
+      # before 1.9 can leave a --report-formatter file unfinished.
+      test-command: "bats --formatter junit test > {report}"
   documentalist:
     settings:
       # The README is the only hand-kept doc.
