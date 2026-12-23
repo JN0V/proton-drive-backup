@@ -159,7 +159,7 @@ declare -a MAP_KEYS=() MAP_DESTS=()
 CATCHALL_DEST=""
 ROOTFILES_DEST=""
 
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
     # Strip trailing comments and surrounding whitespace
     line="${line%%#*}"
     line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
