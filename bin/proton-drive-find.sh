@@ -220,13 +220,25 @@ walk() {
 # --- Filters ------------------------------------------------------------------
 # Each term is tested against the path only. Matching the whole line would let
 # "2024" hit a modification date or a UID and return noise.
+#
+# The case is folded by sed, not by awk: mawk's tolower() leaves any letter
+# outside ASCII as it is, so "Été" never met "été". sed folds by the locale, as
+# bash does for the terms. Each line goes through prefixed with its folded path
+# and leaves without it. awk's own folding is still tried too, for a path sed
+# could not fold whole (bytes that are not valid in the locale).
 match_terms() {
+    [ $# -eq 0 ] && { cat; return; }
+    sed 's/^[^\t]*/&\t&/; s/^[^\t]*/\L&/' | match_folded "$@" | cut -f2-
+}
+
+match_folded() {
     if [ $# -eq 0 ]; then
         cat
     else
         local t="${1,,}"
         shift
-        awk -F'\t' -v t="$t" 'index(tolower($1), t) > 0' | match_terms "$@"
+        awk -F'\t' -v t="$t" 'index($1, t) > 0 || index(tolower($2), t) > 0' |
+            match_folded "$@"
     fi
 }
 
