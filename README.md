@@ -331,6 +331,9 @@ of every result unless you ask for them with `--path /trash`.
 The index is **never refreshed automatically**; its age is printed at every
 search and flagged past 7 days. `--live` skips it entirely and walks the Drive
 on the spot, which is slow but always current.
+`--refresh --path /my-files/drive` walks that folder alone and replaces only
+its part of the index: the rest is kept, and so is the age shown, since the
+rest is still that old.
 
 `--have` answers the opposite question — *is this local file already on the
 Drive?* — on content rather than on name:
