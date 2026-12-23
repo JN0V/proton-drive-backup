@@ -110,3 +110,74 @@ load helper
     [[ "$output" == *"1 destination(s)."* ]]
     [ "$status" -eq 0 ]
 }
+
+# Ampersand, whole run.
+# Given mappings.conf with only `* -> /my-files/drive/%name%` and a source
+#   folder `Tom & Jerry`,
+# When I run proton-drive-backup.sh --dry-run,
+# Then the plan reads `Tom & Jerry → /my-files/drive/Tom & Jerry`.
+# Clauses:
+#   - only the catch-all rule: the helper writes that one line
+#   - a folder named with '&': source_folder 'Tom & Jerry'
+#   - the '&' is kept in the remote path, not turned into %name%: the whole
+#     plan line " 1. Tom & Jerry → /my-files/drive/Tom & Jerry"
+#   - no "%name%" left anywhere in the plan
+# Cheapest wrong change: dropping the '&' or the name from the path; the
+# whole plan line fails it.
+@test "dry run: a folder name holding & keeps it in the catch-all destination" {
+    mappings '* -> /my-files/drive/%name%'
+    source_folder 'Tom & Jerry'
+
+    backup --dry-run
+
+    [[ "$output" == *" 1. Tom & Jerry → /my-files/drive/Tom & Jerry"$'\n'* ]]
+    [[ "$output" != *"%name%"* ]]
+    [[ "$output" == *"1 destination(s)."* ]]
+    [ "$status" -eq 0 ]
+}
+
+# Ampersand, one folder.
+# Given the same mappings.conf and folder `Tom & Jerry`,
+# When I run proton-drive-backup.sh --dry-run --only "Tom & Jerry",
+# Then the plan reads `Tom & Jerry → /my-files/drive/Tom & Jerry`.
+# Clauses:
+#   - only the catch-all rule, a folder with '&': as above
+#   - --only names that folder: passed as one argument
+#   - its destination keeps the '&': the whole plan line
+#     " 1. Tom & Jerry → /my-files/drive/Tom & Jerry"
+#   - no "%name%" left in the plan
+# Cheapest wrong change: fixing only the whole-run substitution; this
+# path has its own and still fails.
+@test "dry run: --only on a folder name holding & keeps it in the catch-all destination" {
+    mappings '* -> /my-files/drive/%name%'
+    source_folder 'Tom & Jerry'
+
+    backup --dry-run --only 'Tom & Jerry'
+
+    [[ "$output" == *" 1. Tom & Jerry → /my-files/drive/Tom & Jerry"$'\n'* ]]
+    [[ "$output" != *"%name%"* ]]
+    [[ "$output" == *"1 destination(s)."* ]]
+    [ "$status" -eq 0 ]
+}
+
+# Other names unchanged (kept as today).
+# Given mappings.conf with only `* -> /my-files/drive/%name%` and a folder
+#   `photos`,
+# When I run --dry-run,
+# Then it still reads `photos → /my-files/drive/photos`.
+# Clauses:
+#   - only the catch-all rule: the helper writes that one line
+#   - photos's destination is the rule with its name put in: the whole
+#     plan line " 1. photos → /my-files/drive/photos"
+# Cheapest wrong change: a fix that escapes or quotes every name; the
+# plan line fails it.
+@test "dry run: a plain folder name still fills the catch-all destination" {
+    mappings '* -> /my-files/drive/%name%'
+    source_folder photos
+
+    backup --dry-run
+
+    [[ "$output" == *" 1. photos → /my-files/drive/photos"$'\n'* ]]
+    [[ "$output" == *"1 destination(s)."* ]]
+    [ "$status" -eq 0 ]
+}
