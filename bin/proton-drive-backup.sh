@@ -542,11 +542,25 @@ declare -A NEW_UID=()
 # naive backup would recreate it and re-upload everything: the content would end
 # up split between the old folder and a new one. Comparing the current UID with
 # the recorded one turns that silent duplication into an explicit alert.
-# Codes: 0 = usable, 1 = broken, 2 = first use.
+# A lookup that fails says nothing by itself: the folder may be missing, or
+# the Drive out of reach. Its words cannot tell which, since a not-found answer
+# repeats the folder's name, which may hold any word. So the Drive is asked
+# whether it answers at all, with no folder in the question, as the session
+# probe does at the start: it answers, the folder is missing; it does not,
+# the Drive is unreachable and the next run retries. A drop so short that it
+# is over by then may still raise the alert: nothing is recreated either way.
+# Codes: 0 = usable, 1 = broken, 2 = first use, 3 = Proton Drive unreachable.
+drive_answers() {
+    timeout "$SESSION_TIMEOUT" "$PROTON_DRIVE" filesystem list /my-files >/dev/null 2>&1
+}
+
 check_dest_identity() {
-    local dest="$1" known current
+    local dest="$1" known current out
     known="${KNOWN_UID[$dest]:-}"
-    current="$(remote_uid "$dest")"
+    if ! out="$("$PROTON_DRIVE" filesystem info "$dest" 2>/dev/null)" && ! drive_answers; then
+        return 3
+    fi
+    current="$(printf '%s\n' "$out" | grep -oP "^\s*uid: '\K[^']+" | head -1)"
 
     if [ -z "$known" ]; then
         return 2
@@ -602,6 +616,7 @@ trap 'rm -f "$UPLOAD_OUT"' EXIT
 START=$(date +%s)
 FAILED=0
 DONE=0
+UNREACHABLE=0
 BROKEN_REPORT=""
 
 shopt -s dotglob nullglob
@@ -625,6 +640,15 @@ for i in "${!JOB_SRCS[@]}"; do
             continue
             ;;
         2) log "  (first backup to this destination)" ;;
+        3)
+            # Nothing is known of the folder: no alert, and the fingerprint is
+            # kept as it was, so the next run backs it up as usual.
+            log "  FAILED: Proton Drive unreachable ($dest). Destination skipped."
+            [ -n "${KNOWN_UID[$dest]:-}" ] && NEW_UID["$dest"]="${KNOWN_UID[$dest]}"
+            UNREACHABLE=$((UNREACHABLE+1))
+            FAILED=$((FAILED+1))
+            continue
+            ;;
     esac
 
     if ! ensure_remote_path "$dest"; then
@@ -726,6 +750,10 @@ else
 $BROKEN_REPORT
 
 Restore the name on the Drive, or update mappings.conf."
+    elif [ "$UNREACHABLE" -gt 0 ]; then
+        notify critical "Backup incomplete" \
+            "$FAILED of $((DONE+FAILED)) destination(s) failed: Proton Drive could not be reached. The next run will retry.
+Details: $LOG_FILE"
     else
         notify critical "Backup incomplete" \
             "$FAILED of $((DONE+FAILED)) destination(s) failed.
