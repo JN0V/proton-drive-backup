@@ -68,3 +68,24 @@ NOTIFY
     if grep -q 'destination not found' "$HOME/notifications"; then false; fi
     tail -2 "$HOME/notifications" | grep -q '^critical|Backup incomplete|'
 }
+
+# A not-found answer echoes the path: a destination whose name holds a network
+# word ("network", "fetch failed"...) and is really renamed stays an alert.
+@test "network words in the path: a renamed destination named home-network is still an alert" {
+    setup_drive
+    mappings 'notes -> /my-files/home-network'
+    printf '%s\t%s\n' /my-files/home-network uid-net > "$STATE_DIR/dest-uids"
+    : > "$HOME/drive.folders"
+    # Every call is recorded; the upload no longer cuts the network.
+    sed -i '2i echo "$*" >> "$HOME/calls"' "$HOME/bin/proton-drive"
+    sed -i 's/upload) : > "$HOME\/network.down"; exit 0 ;;/upload) exit 0 ;;/' "$HOME/bin/proton-drive"
+
+    backup --yes
+
+    [ "$status" -eq 1 ]
+    grep -qF 'renamed, moved or deleted' "$STATE_DIR/backup.log"
+    if grep -q 'Proton Drive unreachable' "$STATE_DIR/backup.log"; then false; fi
+    grep -q 'destination not found' "$HOME/notifications"
+    grep -q 'mappings.conf' "$HOME/notifications"
+    if grep -qE "create-folder|upload" "$HOME/calls"; then false; fi
+}

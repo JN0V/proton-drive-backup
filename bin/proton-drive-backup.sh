@@ -546,11 +546,25 @@ declare -A NEW_UID=()
 # folder: it is told apart from a missing folder by the CLI's own words, read
 # by drive_unreachable, so that a network drop mid-run never raises the alert.
 # Codes: 0 = usable, 1 = broken, 2 = first use, 3 = Proton Drive unreachable.
+#
+# A not-found answer repeats the path it was given (or the first missing
+# ancestor), and a folder named "home-network" must not read as a network
+# error: the path and each of its parents are taken out of the answer, longest
+# first, before its words are read.
+strip_dest_path() {
+    local text="$1" path="$2"
+    while [ -n "$path" ] && [ "$path" != "/" ]; do
+        text="${text//"$path"/}"
+        path="${path%/*}"
+    done
+    printf '%s' "$text"
+}
+
 check_dest_identity() {
     local dest="$1" known current out
     known="${KNOWN_UID[$dest]:-}"
     if ! out="$("$PROTON_DRIVE" filesystem info "$dest" 2>&1)" \
-        && drive_unreachable "$out"; then
+        && drive_unreachable "$(strip_dest_path "$out" "$dest")"; then
         return 3
     fi
     current="$(printf '%s\n' "$out" | grep -oP "^\s*uid: '\K[^']+" | head -1)"
