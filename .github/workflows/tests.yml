@@ -1,0 +1,17 @@
+# The project's own tests, on each pull request and on main: main's ruleset
+# requires this check, so a change that breaks one does not merge. Each test
+# has a throwaway HOME and a stub proton-drive: no real Drive.
+name: Tests
+on:
+  pull_request:
+  push: {branches: [main]}
+permissions: {contents: read}
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y bats
+      - run: bats test

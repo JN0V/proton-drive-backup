@@ -1,9 +1,12 @@
 # workline on proton-drive-backup: what the line does here. Every key:
 # https://github.com/JN0V/workline/blob/v1.0.0-rc.5/docs/config.md
 forge: github
-# How far the roles go alone. The merge keeps its own key, unset here: a
-# person merges every pull request (nothing is published from main).
+# How far the roles go alone; the merge has its own key, below.
 autonomy: normal
+# Normal: the line's fix of a reproduced bug merges with no label once its
+# checks are green and the reviewer read its head; features and tasks still
+# wait for the owner's workline:accepted. A revert sends that kind back.
+merge: {autonomy: normal}
 routing:
   events:
     # An issue's state label wakes its role: refine the product owner,
