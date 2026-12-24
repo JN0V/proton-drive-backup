@@ -542,11 +542,18 @@ declare -A NEW_UID=()
 # naive backup would recreate it and re-upload everything: the content would end
 # up split between the old folder and a new one. Comparing the current UID with
 # the recorded one turns that silent duplication into an explicit alert.
-# Codes: 0 = usable, 1 = broken, 2 = first use.
+# A lookup that fails because the Drive is out of reach says nothing about the
+# folder: it is told apart from a missing folder by the CLI's own words, read
+# by drive_unreachable, so that a network drop mid-run never raises the alert.
+# Codes: 0 = usable, 1 = broken, 2 = first use, 3 = Proton Drive unreachable.
 check_dest_identity() {
-    local dest="$1" known current
+    local dest="$1" known current out
     known="${KNOWN_UID[$dest]:-}"
-    current="$(remote_uid "$dest")"
+    if ! out="$("$PROTON_DRIVE" filesystem info "$dest" 2>&1)" \
+        && drive_unreachable "$out"; then
+        return 3
+    fi
+    current="$(printf '%s\n' "$out" | grep -oP "^\s*uid: '\K[^']+" | head -1)"
 
     if [ -z "$known" ]; then
         return 2
@@ -602,6 +609,7 @@ trap 'rm -f "$UPLOAD_OUT"' EXIT
 START=$(date +%s)
 FAILED=0
 DONE=0
+UNREACHABLE=0
 BROKEN_REPORT=""
 
 shopt -s dotglob nullglob
@@ -625,6 +633,15 @@ for i in "${!JOB_SRCS[@]}"; do
             continue
             ;;
         2) log "  (first backup to this destination)" ;;
+        3)
+            # Nothing is known of the folder: no alert, and the fingerprint is
+            # kept as it was, so the next run backs it up as usual.
+            log "  FAILED: Proton Drive unreachable ($dest). Destination skipped."
+            [ -n "${KNOWN_UID[$dest]:-}" ] && NEW_UID["$dest"]="${KNOWN_UID[$dest]}"
+            UNREACHABLE=$((UNREACHABLE+1))
+            FAILED=$((FAILED+1))
+            continue
+            ;;
     esac
 
     if ! ensure_remote_path "$dest"; then
@@ -726,6 +743,10 @@ else
 $BROKEN_REPORT
 
 Restore the name on the Drive, or update mappings.conf."
+    elif [ "$UNREACHABLE" -gt 0 ]; then
+        notify critical "Backup incomplete" \
+            "$FAILED of $((DONE+FAILED)) destination(s) failed: Proton Drive could not be reached. The next run will retry.
+Details: $LOG_FILE"
     else
         notify critical "Backup incomplete" \
             "$FAILED of $((DONE+FAILED)) destination(s) failed.
