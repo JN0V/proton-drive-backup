@@ -443,9 +443,11 @@ UID yields `Path "<uid>" not supported`. A folder renamed on the Drive side
 leaves its path vacant, and a naive backup would recreate it and re-upload
 everything, splitting the content between the old folder and a new one. The
 script records each destination's UID and **stops** that destination instead of
-recreating it. A lookup that fails on a network error, such as a connection
-dropped mid-run, is not taken for a missing folder: that destination is logged
-as *Proton Drive unreachable*, its UID kept, and the next run backs it up.
+recreating it. When a lookup fails, the script asks the Drive whether it
+answers at all (`filesystem list /my-files`, as at start-up): if it does not,
+as on a connection dropped mid-run, the folder is not taken for missing; that
+destination is logged as *Proton Drive unreachable*, its UID kept, and the next
+run backs it up.
 
 **`create-folder` is not idempotent**: it fails when the name already exists.
 Hence a `filesystem info` probe at every level of the tree.

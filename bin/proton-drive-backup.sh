@@ -542,46 +542,22 @@ declare -A NEW_UID=()
 # naive backup would recreate it and re-upload everything: the content would end
 # up split between the old folder and a new one. Comparing the current UID with
 # the recorded one turns that silent duplication into an explicit alert.
-# A lookup that fails because the Drive is out of reach says nothing about the
-# folder: it is told apart from a missing folder by the CLI's own words, read
-# by drive_unreachable, so that a network drop mid-run never raises the alert.
+# A lookup that fails says nothing by itself: the folder may be missing, or
+# the Drive out of reach. Its words cannot tell which, since a not-found answer
+# repeats the folder's name, which may hold any word. So the Drive is asked
+# whether it answers at all, with no folder in the question, as the session
+# probe does at the start: it answers, the folder is missing; it does not,
+# the Drive is unreachable and the next run retries. A drop so short that it
+# is over by then may still raise the alert: nothing is recreated either way.
 # Codes: 0 = usable, 1 = broken, 2 = first use, 3 = Proton Drive unreachable.
-#
-# A not-found answer repeats the destination, in whatever form the CLI gives it
-# back: the path as written, cleaned up ("//" folded, no leading "/"), a parent
-# of it, or the bare name. A folder named "home-network" or "Network configs"
-# must not read as a network error, so every name the path is made of is taken
-# out of the answer before its words are read. A name is only taken out where
-# it stands whole (not inside a longer word): a folder named "work" leaves
-# "network" in a real network error as it is.
-strip_dest_names() {
-    local text="$1" seg rest out before after
-    local IFS=/
-    local -a segs
-    read -r -a segs <<< "$2"
-    for seg in "${segs[@]}"; do
-        [ -n "$seg" ] || continue
-        rest="$text" out=""
-        while [[ "$rest" == *"$seg"* ]]; do
-            before="${rest%%"$seg"*}"
-            rest="${rest:${#before}+${#seg}}"
-            # Characters on each side of this occurrence, in the whole text.
-            if [[ "${out}${before}" =~ [[:alnum:]]$ ]] || [[ "$rest" =~ ^[[:alnum:]] ]]; then
-                out+="$before$seg"
-            else
-                out+="$before"
-            fi
-        done
-        text="$out$rest"
-    done
-    printf '%s' "$text"
+drive_answers() {
+    timeout "$SESSION_TIMEOUT" "$PROTON_DRIVE" filesystem list /my-files >/dev/null 2>&1
 }
 
 check_dest_identity() {
     local dest="$1" known current out
     known="${KNOWN_UID[$dest]:-}"
-    if ! out="$("$PROTON_DRIVE" filesystem info "$dest" 2>&1)" \
-        && drive_unreachable "$(strip_dest_names "$out" "$dest")"; then
+    if ! out="$("$PROTON_DRIVE" filesystem info "$dest" 2>/dev/null)" && ! drive_answers; then
         return 3
     fi
     current="$(printf '%s\n' "$out" | grep -oP "^\s*uid: '\K[^']+" | head -1)"

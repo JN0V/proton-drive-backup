@@ -3,6 +3,7 @@
 # destination in some form (as written, cleaned up, or the bare name): the
 # names of the path never read as a network error, the run always ends, and a
 # real network drop is still told as unreachable whatever the folder's name.
+# A failed lookup is told apart by asking the Drive whether it answers at all.
 
 load helper
 
@@ -10,15 +11,15 @@ load helper
 # of a missing folder answers "Error: Node not found: X", X chosen by
 # $HOME/notfound.form: "name" the last name alone, "clean" the path with "//"
 # folded, else the path as given. $HOME/network.down makes every call answer
-# the network error, $HOME/drop.after.list every call but the version and
-# session probes;
+# the network error, $HOME/drop.after.list every call but the version after
+# the start-up session probe (the first list);
 # $HOME/drop.on.upload sets $HOME/network.down on the first upload.
 setup_drive() {
     cat > "$HOME/bin/proton-drive" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$HOME/calls"
 if [ -e "$HOME/network.down" ] \
-    || { [ -e "$HOME/drop.after.list" ] && [ "$1" != version ] && [ "${2:-}" != list ]; }; then
+    || { [ -e "$HOME/drop.after.list" ] && [ -e "$HOME/listed" ] && [ "$1" != version ]; }; then
     echo "Unable to connect. Is the computer able to access the url?"
     exit 1
 fi
@@ -26,7 +27,7 @@ case "$1" in
     version) echo 'Proton Drive CLI cli-drive@0.8.0+06e8c605'; exit 0 ;;
 esac
 case "${2:-}" in
-    list) exit 0 ;;
+    list) : > "$HOME/listed"; exit 0 ;;
     info)
         uid="$(awk -F'\t' -v p="$3" '$1 == p { print $2; exit }' "$HOME/drive.folders")"
         [ -n "$uid" ] && { printf "name: x\n  uid: '%s'\n  parentUid: 'r'\n" "$uid"; exit 0; }
@@ -154,4 +155,35 @@ assert_rename_alert() {
     if grep -q 'renamed, moved or deleted' "$STATE_DIR/backup.log"; then false; fi
     grep -q 'Proton Drive could not be reached' "$HOME/notifications"
     grep -qF "/my-files/home-network	uid-net" "$STATE_DIR/dest-uids"
+}
+
+@test "network drop names: a renamed /my-files/home/home-network, network up, is an alert" {
+    setup_drive
+    mappings 'notes -> /my-files/home/home-network'
+    source_folder notes
+    printf '%s\t%s\n' /my-files/home/home-network uid-net > "$STATE_DIR/dest-uids"
+    printf '%s\t%s\n' /my-files/home uid-home '/my-files/home/home-network old' uid-net \
+        > "$HOME/drive.folders"
+
+    bounded_backup --yes
+
+    assert_rename_alert
+    grep -q 'Restore the name on the Drive' "$HOME/notifications"
+    if grep -q 'could not be reached' "$HOME/notifications"; then false; fi
+}
+
+@test "network drop names: a new folder 'drive network' under a catch-all is created and backed up" {
+    setup_drive
+    mappings '* -> /my-files/drive/%name%'
+    source_folder 'drive network'
+
+    bounded_backup --yes
+
+    [ "$status" -eq 0 ]
+    grep -qF '(first backup to this destination)' "$STATE_DIR/backup.log"
+    grep -qF 'create-folder /my-files/drive drive network' "$HOME/calls"
+    grep -qF '/my-files/drive/drive network' "$STATE_DIR/dest-uids"
+    grep -q 'upload' "$HOME/calls"
+    if grep -q 'Proton Drive unreachable' "$STATE_DIR/backup.log"; then false; fi
+    if grep -q 'could not be reached' "$HOME/notifications"; then false; fi
 }
