@@ -166,6 +166,7 @@ PROGRESS=0
 WALK_FOLDERS=0
 WALK_ENTRIES=0
 WALK_FAILED=0
+declare -a WALK_FAILED_DIRS=()   # the folders this walk could not list
 
 walk() {
     local -a queue=("$@")
@@ -180,6 +181,7 @@ walk() {
             # it and carry on, the rest of the tree is still worth indexing.
             printf '\rWARN: cannot list %s\n' "$dir" >&2
             WALK_FAILED=$((WALK_FAILED + 1))
+            WALK_FAILED_DIRS+=("$dir")
             continue
         fi
 
@@ -335,11 +337,13 @@ rebuild_index() {
 
     # What the index covers now, and since when.
     local old_built="" old_trash_built="" old_roots="" r n covered
-    local -a roots=() kept=()
+    local -a roots=() kept=() old_missing=() missing=()
+    local m
     if [ -s "$INDEX" ] && [ -f "$INDEX_META" ]; then
         old_built="$(sed -n 's/^built=//p' "$INDEX_META")"
         old_trash_built="$(sed -n 's/^trash_built=//p' "$INDEX_META")"
         old_roots="$(sed -n 's/^roots=//p' "$INDEX_META")"
+        mapfile -t old_missing < <(sed -n 's/^missing=//p' "$INDEX_META")
     fi
     # An index whose record predates trash_built: its trash is as old as it.
     [ -z "$old_trash_built" ] && old_trash_built="$old_built"
@@ -443,6 +447,22 @@ rebuild_index() {
     fi
     entries="$(wc -l < "$tmp")"
 
+    # The folders missing from the index: those an earlier refresh could not
+    # list and this walk did not cover, still missing; then those this walk
+    # could not list. A walk that lists a folder again clears it. Recorded as
+    # the index writes paths (escaped by @tsv), one per line.
+    for m in "${old_missing[@]}"; do
+        [ -z "$m" ] && continue
+        covered=0
+        for n in "${ROOTS[@]}"; do
+            root_covers "$(tsv_escape "$n")" "$m" && covered=1
+        done
+        [ "$covered" -eq 0 ] && missing+=("$m")
+    done
+    for n in "${WALK_FAILED_DIRS[@]}"; do
+        missing+=("$(tsv_escape "$n")")
+    done
+
     mv -f "$tmp" "$INDEX"
     trap - EXIT
 
@@ -456,6 +476,9 @@ rebuild_index() {
         [ "$t" -eq 1 ] && printf 'trash_built=%s\n' "$trash_built"
         printf 'folders=%s\nentries=%s\nfailed=%s\n' \
             "$WALK_FOLDERS" "$entries" "$WALK_FAILED"
+        for m in "${missing[@]}"; do
+            printf 'missing=%s\n' "$m"
+        done
     } > "$INDEX_META"
 
     printf '  %d folder(s), %d entries indexed.\n' "$WALK_FOLDERS" "$WALK_ENTRIES" >&2
@@ -467,7 +490,39 @@ rebuild_index() {
         printf '  %d folder(s) could not be listed and are missing from the index.\n' \
             "$WALK_FAILED" >&2
     fi
+    if [ $(( ${#missing[@]} - WALK_FAILED )) -gt 0 ]; then
+        printf '  %d folder(s) an earlier refresh could not list are still missing.\n' \
+            "$(( ${#missing[@]} - WALK_FAILED ))" >&2
+    fi
     printf '\n' >&2
+}
+
+# --- Missing folders ----------------------------------------------------------
+# A folder a refresh could not list has nothing under it in the index, so a
+# search would answer as if its files were not on the Drive. Each search says
+# so, on stderr, until a refresh lists it. Only the folders the search reaches
+# are named: those under --path, or holding it; the trash only when asked for.
+missing_note() {
+    local m root="" n=0
+    local -a shown=()
+    [ -f "$INDEX_META" ] || return 0
+    [ -n "$ROOT" ] && root="$(tsv_escape "$ROOT")"
+    while IFS= read -r m; do
+        [ -z "$m" ] && continue
+        if [ -n "$root" ]; then
+            root_covers "$root" "$m" || root_covers "$m" "$root" || continue
+        fi
+        if [ -z "$ROOT" ] || ! is_trash "$ROOT"; then
+            is_trash "$m" && continue
+        fi
+        shown+=("$m")
+        n=$((n + 1))
+    done < <(sed -n 's/^missing=//p' "$INDEX_META")
+    [ "$n" -eq 0 ] && return 0
+    printf '  WARNING: %d folder(s) could not be listed at the last refresh and are\n' "$n" >&2
+    printf '           missing from the index: what they hold is not found here.\n' >&2
+    printf '             %s\n' "${shown[@]}" >&2
+    printf '           Refresh one with: --refresh --path FOLDER\n\n' >&2
 }
 
 # --- Content lookup -----------------------------------------------------------
@@ -597,7 +652,9 @@ if [ "$HAVE" -eq 1 ]; then
     [ ${#TERMS[@]} -gt 0 ] || { echo "--have needs at least one file." >&2; exit 2; }
     [ -s "$INDEX" ] || { echo "No index yet: build one with --refresh." >&2; exit 1; }
     have_files "${TERMS[@]}"
-    exit $?
+    rc=$?
+    missing_note
+    exit $rc
 fi
 
 if [ ${#TERMS[@]} -eq 0 ] && [ "$TRASH" -eq 0 ]; then
@@ -646,6 +703,8 @@ if [ -n "$ROOT" ] && [ -n "$INDEX_ROOTS" ]; then
         printf '           Refresh with: --refresh --path %s\n\n' "$ROOT" >&2
     fi
 fi
+
+missing_note
 
 if [ "$TRASH" -eq 1 ]; then
     trash_report
