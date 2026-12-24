@@ -71,3 +71,48 @@ old_index() {
     cmp "$STATE_DIR/index.meta" "$BATS_TEST_TMPDIR/before.meta"
     [ -z "$(ls "$STATE_DIR" | grep -v '^index\.\(tsv\|meta\)$')" ]
 }
+
+# An index of /my-files and /shared-by-me, 10 days old, as --refresh --all
+# leaves it; /shared-by-me/gone.txt deleted from the Drive since.
+all_index() {
+    mkdir -p "$STATE_DIR"
+    printf '%s\tfile\t10\t\t5\t\n' /my-files/drive/a.txt /shared-by-me/gone.txt \
+        > "$STATE_DIR/index.tsv"
+    printf 'built=%s\nroots=/my-files,/shared-by-me\nfolders=2\nentries=2\nfailed=0\n' \
+        "$(( $(date +%s) - 10 * 86400 ))" > "$STATE_DIR/index.meta"
+    printf '[{"name":{"ok":true,"value":"drive"},"type":"folder"}]\n' \
+        > "$HOME/drive/my-files.json"
+}
+
+@test "find partial refresh record: a plain refresh resets the age of an index of several roots" {
+    setup_drive
+    all_index
+    run "$FIND" --refresh
+    [ "$status" -eq 0 ]
+    run bash -c '"$@" 2>&1 >/dev/null' _ "$FIND" a.txt
+    [[ "$output" != *"days old"* ]]
+}
+
+@test "find partial refresh record: a plain refresh reads the other indexed roots again" {
+    setup_drive
+    all_index
+    run "$FIND" --refresh
+    [ "$status" -eq 0 ]
+    grep -qx 'roots=/my-files,/shared-by-me' "$STATE_DIR/index.meta"
+    run bash -c '"$@" 2>/dev/null | sort' _ "$FIND" --paths .txt
+    [ "$output" = "/my-files/drive/a.txt
+/shared-by-me/s.txt" ]
+}
+
+@test "find partial refresh record: a folder named with a backslash gets its lines once" {
+    setup_drive
+    old_index
+    mkdir -p "$HOME/drive/my-files/a\\b"
+    printf '[{"name":{"ok":true,"value":"x.txt"},"type":"file"}]\n' \
+        > "$HOME/drive/my-files/a\\b.json"
+    run "$FIND" --refresh --path '/my-files/a\b'
+    [ "$status" -eq 0 ]
+    run "$FIND" --refresh --path '/my-files/a\b'
+    [ "$status" -eq 0 ]
+    [ "$(grep -c 'x\.txt' "$STATE_DIR/index.tsv")" -eq 1 ]
+}

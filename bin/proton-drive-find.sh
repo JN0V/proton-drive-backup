@@ -38,7 +38,8 @@ Searches the Proton Drive index by name. Every TERM must appear in the path
   proton-drive-find.sh --refresh
 
 Options:
-  -r, --refresh     Rebuild the index before searching (or on its own). With
+  -r, --refresh     Rebuild the index before searching (or on its own): every
+                    root it covers is walked again (/my-files at least). With
                     --path, only that folder is walked and replaced; the rest
                     of the index is kept, with its age.
   -l, --live        Walk the Drive now instead of reading the index. Slow, but
@@ -300,8 +301,54 @@ else
     ROOTS=("$DEFAULT_ROOT")
 fi
 
+# root_covers A B: whether the root A holds the path B (B itself included).
+root_covers() {
+    [ "$1" = "/" ] || [ "$2" = "$1" ] || [[ "$2" == "$1"/* ]]
+}
+
+# tsv_escape PATH: PATH as @tsv writes it in the index, where a backslash, a
+# tab or a line break inside a name is escaped.
+tsv_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//$'\t'/\\t}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    printf '%s' "$s"
+}
+
 rebuild_index() {
     need_session
+
+    # What the index covers now, and since when.
+    local old_built="" old_roots="" r n covered
+    local -a roots=() kept=()
+    if [ -s "$INDEX" ] && [ -f "$INDEX_META" ]; then
+        old_built="$(sed -n 's/^built=//p' "$INDEX_META")"
+        old_roots="$(sed -n 's/^roots=//p' "$INDEX_META")"
+    fi
+    [ -n "$old_roots" ] && IFS=',' read -ra roots <<< "$old_roots"
+
+    # A plain --refresh refreshes the whole index: the default root, and every
+    # root the index already covers beside it (the shared ones of an --all, a
+    # folder added with --path). Otherwise their part would stay as old as it
+    # was while the age shown is reset, or be dropped without a word.
+    if [ "$ALL" -eq 0 ] && [ -z "$ROOT" ]; then
+        local -a want=("$DEFAULT_ROOT" "${roots[@]}")
+        ROOTS=()
+        for n in "${want[@]}"; do
+            [ -z "$n" ] && continue
+            covered=0
+            for r in "${want[@]}"; do
+                [ -z "$r" ] || [ "$r" = "$n" ] && continue
+                root_covers "$r" "$n" && covered=1
+            done
+            for r in "${ROOTS[@]}"; do
+                [ "$r" = "$n" ] && covered=1
+            done
+            [ "$covered" -eq 0 ] && ROOTS+=("$n")
+        done
+    fi
 
     # Written to a temp file and moved into place: a walk interrupted halfway
     # must not leave a truncated index that later searches would trust.
@@ -324,32 +371,30 @@ rebuild_index() {
     # rest of the index is kept, or refreshing one folder would cost the full
     # walk again. Old roots the walk did not cover stay in the record, and so
     # does the old build date, since their part of the index is still that old.
-    local built entries old_built="" old_roots="" r n covered
-    local -a roots=() kept=()
+    local built entries walked=""
     built="$(date +%s)"
-    if [ -s "$INDEX" ] && [ -f "$INDEX_META" ]; then
-        old_built="$(sed -n 's/^built=//p' "$INDEX_META")"
-        old_roots="$(sed -n 's/^roots=//p' "$INDEX_META")"
-    fi
-    if [ -n "$old_roots" ]; then
-        IFS=',' read -ra roots <<< "$old_roots"
-        for r in "${roots[@]}"; do
-            [ -z "$r" ] && continue
-            covered=0
-            for n in "${ROOTS[@]}"; do
-                case "$r" in "$n"|"$n"/*) covered=1 ;; esac
-                [ "$n" = "/" ] && covered=1
-            done
-            [ "$covered" -eq 0 ] && kept+=("$r")
+    for r in "${roots[@]}"; do
+        [ -z "$r" ] && continue
+        covered=0
+        for n in "${ROOTS[@]}"; do
+            root_covers "$n" "$r" && covered=1
         done
-    fi
+        [ "$covered" -eq 0 ] && kept+=("$r")
+    done
 
     if [ ${#kept[@]} -gt 0 ]; then
         # Old lines under a walked root go: the walk listed what is there now.
         # The root's own line came from its parent's listing and stays. The
         # trailing slash keeps a neighbour such as /x/drive-old out of /x/drive.
-        { awk -F'\t' -v roots="$(printf '%s\n' "${ROOTS[@]}")" '
-              BEGIN { n = split(roots, r, "\n") }
+        # The roots are compared as the index writes them (escaped by @tsv),
+        # and reach awk through its environment: -v would read a backslash in
+        # a name as an escape.
+        # No walked root is "/" here: it would have left nothing to keep.
+        for n in "${ROOTS[@]}"; do
+            walked+="$(tsv_escape "$n")"$'\n'
+        done
+        { WALKED="$walked" awk -F'\t' '
+              BEGIN { n = split(ENVIRON["WALKED"], r, "\n") }
               {
                   for (i = 1; i <= n; i++)
                       if (r[i] != "" && index($1, r[i] "/") == 1) next
@@ -364,8 +409,7 @@ rebuild_index() {
         for n in "${ROOTS[@]}"; do
             covered=0
             for r in "${kept[@]}"; do
-                case "$n" in "$r"/*) covered=1 ;; esac
-                [ "$r" = "/" ] && covered=1
+                root_covers "$r" "$n" && covered=1
             done
             [ "$covered" -eq 0 ] && roots+=("$n")
         done
