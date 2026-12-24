@@ -547,15 +547,32 @@ declare -A NEW_UID=()
 # by drive_unreachable, so that a network drop mid-run never raises the alert.
 # Codes: 0 = usable, 1 = broken, 2 = first use, 3 = Proton Drive unreachable.
 #
-# A not-found answer repeats the path it was given (or the first missing
-# ancestor), and a folder named "home-network" must not read as a network
-# error: the path and each of its parents are taken out of the answer, longest
-# first, before its words are read.
-strip_dest_path() {
-    local text="$1" path="$2"
-    while [ -n "$path" ] && [ "$path" != "/" ]; do
-        text="${text//"$path"/}"
-        path="${path%/*}"
+# A not-found answer repeats the destination, in whatever form the CLI gives it
+# back: the path as written, cleaned up ("//" folded, no leading "/"), a parent
+# of it, or the bare name. A folder named "home-network" or "Network configs"
+# must not read as a network error, so every name the path is made of is taken
+# out of the answer before its words are read. A name is only taken out where
+# it stands whole (not inside a longer word): a folder named "work" leaves
+# "network" in a real network error as it is.
+strip_dest_names() {
+    local text="$1" seg rest out before after
+    local IFS=/
+    local -a segs
+    read -r -a segs <<< "$2"
+    for seg in "${segs[@]}"; do
+        [ -n "$seg" ] || continue
+        rest="$text" out=""
+        while [[ "$rest" == *"$seg"* ]]; do
+            before="${rest%%"$seg"*}"
+            rest="${rest:${#before}+${#seg}}"
+            # Characters on each side of this occurrence, in the whole text.
+            if [[ "${out}${before}" =~ [[:alnum:]]$ ]] || [[ "$rest" =~ ^[[:alnum:]] ]]; then
+                out+="$before$seg"
+            else
+                out+="$before"
+            fi
+        done
+        text="$out$rest"
     done
     printf '%s' "$text"
 }
@@ -564,7 +581,7 @@ check_dest_identity() {
     local dest="$1" known current out
     known="${KNOWN_UID[$dest]:-}"
     if ! out="$("$PROTON_DRIVE" filesystem info "$dest" 2>&1)" \
-        && drive_unreachable "$(strip_dest_path "$out" "$dest")"; then
+        && drive_unreachable "$(strip_dest_names "$out" "$dest")"; then
         return 3
     fi
     current="$(printf '%s\n' "$out" | grep -oP "^\s*uid: '\K[^']+" | head -1)"
