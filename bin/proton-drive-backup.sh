@@ -245,7 +245,15 @@ for entry in "$SOURCE_ROOT"/*; do
     # A folder that cannot be read lists no entry either, yet it is not empty:
     # what it holds is no longer backed up, and the run must say so. Put aside
     # here, and failed after the dry-run exit, which leaves it out of its plan.
+    # The one exception: lost+found at the root of an ext4 disk is the file
+    # system's own folder, readable by root only. It holds none of the user's
+    # files, so it is left out, said in the log, and fails nothing. Readable,
+    # it is backed up like any other folder.
     if [ ! -r "$entry" ] || [ ! -x "$entry" ]; then
+        if [ "$name" = "lost+found" ]; then
+            log "SKIP: 'lost+found' cannot be read: the file system's own folder, left out."
+            continue
+        fi
         UNREADABLE_SRCS+=("$entry")
         UNREADABLE_DESTS+=("$dest")
         continue
