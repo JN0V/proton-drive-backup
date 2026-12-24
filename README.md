@@ -457,6 +457,13 @@ fails to mount, the bare mount point is an empty directory, and backing up
 nothing every day would look like success until the watchdog noticed three days
 later. A source with no entry at all is therefore reported as a critical failure
 (a dry run just shows the empty plan), and so is one that cannot be read.
+For one folder of the source, the two are told apart: a folder that is readable
+and empty is skipped, and the run can still succeed; a folder that cannot be
+read lists no entry either, yet is not empty, so it counts as a failed
+destination. The log and the notification name it, the run exits 1 and
+`last-success` is not written, under `--only` too. Its rename fingerprint is
+kept, so a folder renamed on the Drive in the meantime still raises the alert
+once it is readable again. A dry run leaves it out of its plan.
 
 **Success timestamp requires total success.** A partial failure does not write
 `last-success`, otherwise the watchdog would believe the whole set is current.

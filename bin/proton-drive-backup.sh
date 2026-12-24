@@ -220,6 +220,9 @@ lookup_dest() {
 # JOB_LABELS[i]: label shown to the user
 declare -a JOB_SRCS=() JOB_DESTS=() JOB_LABELS=()
 SKIPPED_REPORT=""
+# Folders of the source that cannot be read: each one is a failed destination,
+# never an empty one. UNREADABLE_SRCS[i] goes to UNREADABLE_DESTS[i].
+declare -a UNREADABLE_SRCS=() UNREADABLE_DESTS=()
 
 shopt -s dotglob nullglob
 
@@ -236,6 +239,15 @@ for entry in "$SOURCE_ROOT"/*; do
         log "SKIP: '$name' has no mapping and there is no catch-all rule."
         SKIPPED_REPORT="$SKIPPED_REPORT
   • $name (no mapping)"
+        continue
+    fi
+
+    # A folder that cannot be read lists no entry either, yet it is not empty:
+    # what it holds is no longer backed up, and the run must say so. Put aside
+    # here, and failed after the dry-run exit, which leaves it out of its plan.
+    if [ ! -r "$entry" ] || [ ! -x "$entry" ]; then
+        UNREADABLE_SRCS+=("$entry")
+        UNREADABLE_DESTS+=("$dest")
         continue
     fi
 
@@ -318,7 +330,23 @@ if [ "$DRY_RUN" -eq 1 ]; then
     exit 0
 fi
 
-if [ ${#JOB_SRCS[@]} -eq 0 ]; then
+# --only names one folder: the unreadable folders of the whole source are not
+# this run's, but the one asked is, when it cannot be read.
+if [ -n "$ONLY" ]; then
+    UNREADABLE_SRCS=() UNREADABLE_DESTS=()
+    if [ ! -r "$only_src" ] || [ ! -x "$only_src" ]; then
+        UNREADABLE_SRCS=("$only_src")
+        UNREADABLE_DESTS=("$only_dest$only_rest")
+        JOB_SRCS=() JOB_DESTS=() JOB_LABELS=()
+    fi
+fi
+UNREADABLE_REPORT=""
+for i in "${!UNREADABLE_SRCS[@]}"; do
+    UNREADABLE_REPORT="$UNREADABLE_REPORT
+  • ${UNREADABLE_SRCS[$i]#"$SOURCE_ROOT/"}: cannot be read, not backed up"
+done
+
+if [ ${#JOB_SRCS[@]} -eq 0 ] && [ ${#UNREADABLE_SRCS[@]} -eq 0 ]; then
     log "ABORT: nothing to back up."
     notify normal "Backup cancelled" "Nothing to send from $SOURCE_ROOT."
     exit 0
@@ -466,6 +494,8 @@ else
     if [ "$PROMPT_MODE" = gui ]; then
         SKIP_BLOCK=""
         [ -n "$SKIPPED_REPORT" ] && SKIP_BLOCK="\n\n<b>Skipped:</b><tt>$SKIPPED_REPORT</tt>"
+        [ -n "$UNREADABLE_REPORT" ] && \
+            SKIP_BLOCK="$SKIP_BLOCK\n\n<b>Cannot be read:</b><tt>$UNREADABLE_REPORT</tt>"
         VERSION_NOTE=""
         [ -n "$NEWER_VERSION" ] && \
             VERSION_NOTE="\n\n⚠️  <b>Update available:</b> $CLI_VERSION → $NEWER_VERSION"
@@ -487,6 +517,8 @@ else
             printf '  Local total: %s files (%s)\n' "$TOTAL_FILES" "$TOTAL_SIZE"
             printf '  Only modified files will be transferred.\n'
             [ -n "$SKIPPED_REPORT" ] && printf '\n  Skipped:%s\n' "$SKIPPED_REPORT"
+            [ -n "$UNREADABLE_REPORT" ] && \
+                printf '\n  Cannot be read:%s\n' "$UNREADABLE_REPORT"
             [ -n "$NEWER_VERSION" ] && \
                 printf '\n  Update available: %s -> %s\n' "$CLI_VERSION" "$NEWER_VERSION"
             printf '\n'
@@ -608,7 +640,9 @@ ensure_remote_path() {
 }
 
 # --- Transfer -----------------------------------------------------------------
-notify normal "Backup running" "${#JOB_SRCS[@]} destination(s) to Proton Drive..."
+# Not when every folder asked cannot be read: nothing is sent at all.
+[ ${#JOB_SRCS[@]} -gt 0 ] && \
+    notify normal "Backup running" "${#JOB_SRCS[@]} destination(s) to Proton Drive..."
 # Each upload's output is captured separately: we need to inspect it to decide
 # whether to retry, while still keeping it in the log.
 UPLOAD_OUT="$(mktemp)"
@@ -618,6 +652,17 @@ FAILED=0
 DONE=0
 UNREACHABLE=0
 BROKEN_REPORT=""
+
+# A folder that cannot be read fails as a destination does. Its fingerprint is
+# kept as it was: dropped, the next run would take a folder renamed on the
+# Drive meanwhile for a first backup, and recreate it.
+for i in "${!UNREADABLE_SRCS[@]}"; do
+    src="${UNREADABLE_SRCS[$i]}"
+    dest="${UNREADABLE_DESTS[$i]}"
+    log "FAILED: '${src#"$SOURCE_ROOT/"}' cannot be read ($src): not backed up to $dest."
+    [ -n "${KNOWN_UID[$dest]:-}" ] && NEW_UID["$dest"]="${KNOWN_UID[$dest]}"
+    FAILED=$((FAILED+1))
+done
 
 shopt -s dotglob nullglob
 for i in "${!JOB_SRCS[@]}"; do
@@ -742,6 +787,10 @@ if [ "$FAILED" -eq 0 ]; then
     exit 0
 else
     log "PARTIAL FAILURE: $DONE succeeded, $FAILED failed, ${ELAPSED}s."
+    # Said in every notification below: a folder left out is the user's to fix.
+    UNREADABLE_NOTE=""
+    [ -n "$UNREADABLE_REPORT" ] && UNREADABLE_NOTE="
+Folder(s) that cannot be read:$UNREADABLE_REPORT"
     if [ -n "$BROKEN_REPORT" ]; then
         # Distinct from a transfer outage: this needs a decision from the user,
         # not a retry.
@@ -749,14 +798,14 @@ else
             "Nothing was recreated, to avoid duplicating your content.
 $BROKEN_REPORT
 
-Restore the name on the Drive, or update mappings.conf."
+Restore the name on the Drive, or update mappings.conf.$UNREADABLE_NOTE"
     elif [ "$UNREACHABLE" -gt 0 ]; then
         notify critical "Backup incomplete" \
-            "$FAILED of $((DONE+FAILED)) destination(s) failed: Proton Drive could not be reached. The next run will retry.
+            "$FAILED of $((DONE+FAILED)) destination(s) failed: Proton Drive could not be reached. The next run will retry.$UNREADABLE_NOTE
 Details: $LOG_FILE"
     else
         notify critical "Backup incomplete" \
-            "$FAILED of $((DONE+FAILED)) destination(s) failed.
+            "$FAILED of $((DONE+FAILED)) destination(s) failed.$UNREADABLE_NOTE
 Details: $LOG_FILE"
     fi
     exit 1
