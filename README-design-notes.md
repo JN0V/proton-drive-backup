@@ -71,6 +71,11 @@ destination. The log and the notification name it, the run exits 1 and
 `last-success` is not written, under `--only` too. Its rename fingerprint is
 kept, so a folder renamed on the Drive in the meantime still raises the alert
 once it is readable again. A dry run leaves it out of its plan.
+One folder is the exception: a `lost+found` directly under the source that
+cannot be read, the file system's own folder at the root of an ext4 disk,
+readable by root only. It holds none of your files, so it is skipped, the log
+says so, and the run can still succeed. Readable, it is backed up like any
+other folder.
 
 **Success timestamp requires total success.** A partial failure does not write
 `last-success`, otherwise the watchdog would believe the whole set is current.
