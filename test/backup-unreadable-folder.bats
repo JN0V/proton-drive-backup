@@ -76,6 +76,8 @@ drive_rename() {
 teardown() {
     [ -d "$SOURCE/Taxes" ] && chmod 755 "$SOURCE/Taxes"
     [ -d "$SOURCE/Archive" ] && chmod 755 "$SOURCE/Archive"
+    [ -d "$SOURCE/lost+found" ] && chmod 755 "$SOURCE/lost+found"
+    [ -d "$SOURCE/private" ] && chmod 755 "$SOURCE/private"
     return 0
 }
 
@@ -227,4 +229,107 @@ teardown() {
     [ "$status" -eq 0 ]
     [ -s "$STATE_DIR/last-success" ]
     note_titles | grep -qx 'Backup complete'
+}
+
+# System folder.
+# Given a source with a lost+found that cannot be read and two folders
+#   that can, Photos and Taxes,
+# When the backup runs (--yes),
+# Then both folders are backed up, the log says that lost+found was
+#   skipped, the exit status is 0, and the date of the last success is
+#   written.
+# Clauses:
+#   - lost+found unreadable, directly under the source: mkdir, chmod 000
+#   - two readable folders: source_folder Photos and Taxes
+#   - both backed up: the upload line of each folder's file to its
+#     destination, whole line
+#   - the log says lost+found was skipped: a log line naming lost+found
+#     says "skip" (any case), and no log line naming it says it failed
+#   - exit status 0: $status
+#   - last success written: the stamp file not empty
+# Cheapest wrong change: exit 0 while still counting lost+found as a
+# failure, or leaving it out silently; the stamp and the skip line
+# checks fail them. Skipping it by dropping every unreadable folder is
+# caught by the "Other unreadable folder" test.
+@test "lost+found unreadable: skipped, the other folders backed up, exit 0, success stamp written" {
+    setup_run
+    mappings "$MAP"
+    source_folder Photos
+    source_folder Taxes
+    mkdir "$SOURCE/lost+found"
+    chmod 000 "$SOURCE/lost+found"
+
+    backup --yes
+
+    [ "$status" -eq 0 ]
+    [ -s "$STATE_DIR/last-success" ]
+    grep -F 'lost+found' "$STATE_DIR/backup.log" | grep -qi 'skip'
+    if grep -F 'lost+found' "$STATE_DIR/backup.log" | grep -qi 'fail'; then false; fi
+    grep -qFx "filesystem upload --file-conflict-strategy create-new-revision --folder-conflict-strategy merge $SOURCE/Photos/file.txt /my-files/drive/Photos" \
+        "$HOME/proton-drive.calls"
+    grep -qFx "filesystem upload --file-conflict-strategy create-new-revision --folder-conflict-strategy merge $SOURCE/Taxes/file.txt /my-files/drive/Taxes" \
+        "$HOME/proton-drive.calls"
+}
+
+# Other unreadable folder.
+# Given an unreadable lost+found, two readable folders, Photos and
+#   Taxes, and a third folder, private, that cannot be read,
+# When the backup runs (--yes),
+# Then the log and the notification name private and not lost+found,
+#   and the exit status is 1.
+# Clauses:
+#   - lost+found and private unreadable: chmod 000 on both
+#   - the log names private: a log line naming private says it was not
+#     backed up
+#   - the log does not name lost+found as failed: no log line naming
+#     lost+found says a failure (the skip line of the system folder
+#     stays allowed)
+#   - the notification names private: one notification names it and
+#     says a failure
+#   - the notification does not name lost+found: no notification holds it
+#   - exit status 1: $status
+# Cheapest wrong change: skipping every unreadable folder; private is
+# then not named and the status is 0. Keeping lost+found in the
+# unreadable list: the notification names it.
+@test "lost+found unreadable with another unreadable folder: private named, not lost+found, exit 1" {
+    setup_run
+    mappings "$MAP"
+    source_folder Photos
+    source_folder Taxes
+    source_folder private
+    mkdir "$SOURCE/lost+found"
+    chmod 000 "$SOURCE/lost+found"
+    chmod 000 "$SOURCE/private"
+
+    backup --yes
+
+    note="$(grep -l -F 'private' "$NOTES"/* | head -1)"
+    [ -n "$note" ]
+    grep -qiE "$NOT_BACKED_UP" "$note"
+    if grep -qF 'lost+found' "$NOTES"/*; then false; fi
+    grep -F 'private' "$STATE_DIR/backup.log" | grep -qiE "$NOT_BACKED_UP"
+    if grep -F 'lost+found' "$STATE_DIR/backup.log" | grep -qi 'fail'; then false; fi
+    [ "$status" -eq 1 ]
+}
+
+# Readable (kept as today).
+# Given a lost+found that can be read and holds files, beside Photos,
+# When the backup runs (--yes),
+# Then it is backed up, as today.
+# Clauses:
+#   - readable, holding a file: source_folder lost+found
+#   - backed up: the upload of its file to /my-files/drive/lost+found
+#     called, whole line
+# Cheapest wrong change: skipping lost+found by its name alone; its
+# upload line is then missing.
+@test "lost+found readable: it is backed up" {
+    setup_run
+    mappings "$MAP"
+    source_folder Photos
+    source_folder 'lost+found'
+
+    backup --yes
+
+    grep -qFx "filesystem upload --file-conflict-strategy create-new-revision --folder-conflict-strategy merge $SOURCE/lost+found/file.txt /my-files/drive/lost+found" \
+        "$HOME/proton-drive.calls"
 }
