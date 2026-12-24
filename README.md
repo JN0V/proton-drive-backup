@@ -335,6 +335,8 @@ on the spot, which is slow but always current.
 its part of the index: the rest is kept, and so is the age shown, since the
 rest is still that old. A plain `--refresh` walks again every root the index
 covers (the shared ones too, after `--all`), and resets the age.
+A folder a refresh could not list is named at every search and `--have` that
+reaches it, as missing from the index, until a refresh lists it again.
 
 `--have` answers the opposite question — *is this local file already on the
 Drive?* — on content rather than on name:
