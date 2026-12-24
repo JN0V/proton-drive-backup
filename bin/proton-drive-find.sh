@@ -24,6 +24,7 @@ STALE_DAYS=7                        # beyond this, the index age is flagged
 # (see the note on photos in the usage text below); /trash because deleted
 # nodes in every result would be noise. Reach it deliberately with -p /trash.
 ALL_ROOTS=(/my-files /shared-by-me /shared-with-me /devices)
+TRASH_ROOT="/trash"
 # -----------------------------------
 
 usage() {
@@ -256,6 +257,18 @@ filter_prefix() {
     awk -F'\t' -v p="$p" 'substr($1, 1, length(p)) == p'
 }
 
+# What a --refresh --path /trash put in the index stays out of every result,
+# unless the trash itself is asked for with --path /trash: a deleted file must
+# not read as one still on the Drive.
+is_trash() {
+    [ "$1" = "$TRASH_ROOT" ] || [[ "$1" == "$TRASH_ROOT"/* ]]
+}
+
+filter_trash() {
+    [ -n "$ROOT" ] && is_trash "$ROOT" && { cat; return; }
+    awk -F'\t' -v t="$TRASH_ROOT/" 'index($1, t) != 1'
+}
+
 # --- Output -------------------------------------------------------------------
 render() {
     local path type size mtime n=0 kind human
@@ -321,12 +334,15 @@ rebuild_index() {
     need_session
 
     # What the index covers now, and since when.
-    local old_built="" old_roots="" r n covered
+    local old_built="" old_trash_built="" old_roots="" r n covered
     local -a roots=() kept=()
     if [ -s "$INDEX" ] && [ -f "$INDEX_META" ]; then
         old_built="$(sed -n 's/^built=//p' "$INDEX_META")"
+        old_trash_built="$(sed -n 's/^trash_built=//p' "$INDEX_META")"
         old_roots="$(sed -n 's/^roots=//p' "$INDEX_META")"
     fi
+    # An index whose record predates trash_built: its trash is as old as it.
+    [ -z "$old_trash_built" ] && old_trash_built="$old_built"
     [ -n "$old_roots" ] && IFS=',' read -ra roots <<< "$old_roots"
 
     # A plain --refresh refreshes the whole index: the default root, and every
@@ -371,8 +387,11 @@ rebuild_index() {
     # rest of the index is kept, or refreshing one folder would cost the full
     # walk again. Old roots the walk did not cover stay in the record, and so
     # does the old build date, since their part of the index is still that old.
-    local built entries walked=""
+    # The trash, kept out of every result but its own, keeps its own date
+    # (trash_built) and never holds the age of the rest; nor the rest its.
+    local built trash_built entries walked="" t
     built="$(date +%s)"
+    trash_built="$built"
     for r in "${roots[@]}"; do
         [ -z "$r" ] && continue
         covered=0
@@ -403,7 +422,13 @@ rebuild_index() {
           cat "$tmp"
         } > "$tmp.merge" || { rm -f "$tmp.merge"; echo "Merging the index failed." >&2; exit 1; }
         mv -f "$tmp.merge" "$tmp"
-        [[ "$old_built" =~ ^[0-9]+$ ]] && built="$old_built"
+        for r in "${kept[@]}"; do
+            if is_trash "$r"; then
+                [[ "$old_trash_built" =~ ^[0-9]+$ ]] && trash_built="$old_trash_built"
+            else
+                [[ "$old_built" =~ ^[0-9]+$ ]] && built="$old_built"
+            fi
+        done
         # A walked root inside a kept one adds nothing to the coverage.
         roots=("${kept[@]}")
         for n in "${ROOTS[@]}"; do
@@ -424,6 +449,11 @@ rebuild_index() {
     {
         printf 'built=%s\n' "$built"
         printf 'roots=%s\n' "$(IFS=,; printf '%s' "${roots[*]}")"
+        t=0
+        for r in "${roots[@]}"; do
+            is_trash "$r" && t=1
+        done
+        [ "$t" -eq 1 ] && printf 'trash_built=%s\n' "$trash_built"
         printf 'folders=%s\nentries=%s\nfailed=%s\n' \
             "$WALK_FOLDERS" "$entries" "$WALK_FAILED"
     } > "$INDEX_META"
@@ -467,7 +497,10 @@ have_files() {
             continue
         fi
         h="$(sha1sum -- "$f" | cut -d' ' -f1)"
-        hits="$(awk -F'\t' -v h="$h" '$6 == h { print $1 }' "$INDEX")"
+        # A copy that is only in the trash is no copy: emptying the trash
+        # destroys it. Trash lines never count here.
+        hits="$(awk -F'\t' -v h="$h" -v t="$TRASH_ROOT/" \
+            '$6 == h && index($1, t) != 1 { print $1 }' "$INDEX")"
         # Verdicts are results, so stdout, like every other search output here.
         if [ -n "$hits" ]; then
             printf '  on Drive   %s\n' "$f"
@@ -584,6 +617,11 @@ BUILT=""
 if [ -f "$INDEX_META" ]; then
     BUILT="$(sed -n 's/^built=//p' "$INDEX_META")"
     INDEX_ROOTS="$(sed -n 's/^roots=//p' "$INDEX_META")"
+    # A search of the trash is as old as the trash's own part of the index.
+    if [ -n "$ROOT" ] && is_trash "$ROOT"; then
+        TRASH_BUILT="$(sed -n 's/^trash_built=//p' "$INDEX_META")"
+        [ -n "$TRASH_BUILT" ] && BUILT="$TRASH_BUILT"
+    fi
 fi
 
 if [ -n "$BUILT" ] && [[ "$BUILT" =~ ^[0-9]+$ ]]; then
@@ -614,5 +652,5 @@ if [ "$TRASH" -eq 1 ]; then
     exit $?
 fi
 
-filter_prefix "$ROOT" < "$INDEX" | filter_type | match_terms "${TERMS[@]}" | render
+filter_prefix "$ROOT" < "$INDEX" | filter_trash | filter_type | match_terms "${TERMS[@]}" | render
 exit $?
