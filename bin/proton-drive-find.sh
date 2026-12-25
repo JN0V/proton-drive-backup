@@ -100,7 +100,12 @@ while [ $# -gt 0 ]; do
         --trash)      TRASH=1 ;;
         -p|--path)
             [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 2; }
-            ROOT="${2%/}"; shift
+            # A doubled slash names the same folder as one: collapse every run
+            # of slashes, then drop the one at the end, so /my-files/Photos//
+            # reads /my-files/Photos and // reads / (an empty ROOT).
+            ROOT="$2"
+            while [[ "$ROOT" == *//* ]]; do ROOT="${ROOT//\/\//\/}"; done
+            ROOT="${ROOT%/}"; shift
             ;;
         -t|--type)
             [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 2; }
