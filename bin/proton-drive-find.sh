@@ -256,7 +256,9 @@ filter_type() {
 filter_prefix() {
     local p="$1"
     [ -z "$p" ] && { cat; return; }
-    awk -F'\t' -v p="$p" 'substr($1, 1, length(p)) == p'
+    # The folder itself, or what lies under it: a sibling folder whose name
+    # starts the same way (/my-files/drive-old for /my-files/drive) is not.
+    awk -F'\t' -v p="$p" '$1 == p || substr($1, 1, length(p) + 1) == p "/"'
 }
 
 # What a --refresh --path /trash put in the index stays out of every result,
