@@ -356,6 +356,9 @@ proton-drive-find.sh --have ~/Downloads/*.pdf
 Empty files are reported as `empty` rather than found: every zero-byte file
 shares one digest, so a match against another empty file on the Drive says
 nothing — and this answer is meant to be safe to feed into a deletion.
+The index's age is printed here too, on the error output before the verdicts,
+as at every search: a file deleted from the Drive since the last refresh still
+counts as on Drive until the next one.
 
 It hashes each file and looks the digest up in the index (see *The index keeps
 the plaintext size and a digest* in [Design notes](README-design-notes.md)).
