@@ -3,6 +3,9 @@
 #
 # Format:   <local source>  ->  <remote destination folder>
 #
+# A destination starts with / (e.g. /my-files/...): a line without it stops
+# the backup, which names that line.
+#
 # SINGLE RULE: the CONTENTS of the source are placed into the remote folder.
 # The remote folder may therefore carry a different name from the local one,
 # which is what lets you fit an existing Drive layout.

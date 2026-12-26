@@ -73,7 +73,17 @@ assert_rename_alert() {
     if grep -qE 'create-folder|upload' "$HOME/calls"; then false; fi
 }
 
-@test "network drop names: a destination with no leading / really renamed ends with the alert" {
+# A destination with no leading / is refused before any call (#49): neither a
+# rename alert nor a network drop can be told for it, the run names the line.
+assert_relative_refused() {
+    [ "$status" -eq 1 ]
+    grep -qF 'mappings.conf line 1: the destination must start with / (found: my-files/notes)' \
+        "$STATE_DIR/backup.log"
+    grep -qF 'critical|Backup unavailable|mappings.conf line 1' "$HOME/notifications"
+    [ ! -e "$HOME/calls" ]
+}
+
+@test "network drop names: a destination with no leading / is refused, not taken for a rename" {
     setup_drive
     mappings 'notes -> my-files/notes'
     source_folder notes
@@ -81,10 +91,10 @@ assert_rename_alert() {
 
     bounded_backup --yes
 
-    assert_rename_alert
+    assert_relative_refused
 }
 
-@test "network drop names: a destination with no leading / on a network drop ends as unreachable" {
+@test "network drop names: a destination with no leading / on a network drop is refused before any call" {
     setup_drive
     mappings 'notes -> my-files/notes'
     source_folder notes
@@ -93,9 +103,7 @@ assert_rename_alert() {
 
     bounded_backup --yes
 
-    [ "$status" -eq 1 ]
-    grep -qF 'FAILED: Proton Drive unreachable (my-files/notes)' "$STATE_DIR/backup.log"
-    if grep -q 'renamed, moved or deleted' "$STATE_DIR/backup.log"; then false; fi
+    assert_relative_refused
 }
 
 @test "network drop names: a renamed home-network, answered by its name alone, is an alert" {
