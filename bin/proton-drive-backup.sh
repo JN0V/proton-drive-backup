@@ -158,8 +158,11 @@ fi
 declare -a MAP_KEYS=() MAP_DESTS=()
 CATCHALL_DEST=""
 ROOTFILES_DEST=""
+LINE_NO=0
+BAD_MAPPING=""
 
 while IFS= read -r line || [ -n "$line" ]; do
+    LINE_NO=$((LINE_NO + 1))
     # Strip trailing comments and surrounding whitespace
     line="${line%%#*}"
     line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
@@ -180,12 +183,30 @@ while IFS= read -r line || [ -n "$line" ]; do
         continue
     fi
 
+    # A Drive path is absolute. Without its leading slash, ensure_remote_path
+    # would walk up to '.', whose parent is '.' again, until bash crashes. Not
+    # ignored either: the folder would go to the catch-all without a word.
+    case "$dest" in
+        /*) ;;
+        *)
+            BAD_MAPPING="mappings.conf line $LINE_NO: the destination must start with / (found: $dest)"
+            break ;;
+    esac
+
     case "$key" in
         '*') CATCHALL_DEST="$dest" ;;
         '.') ROOTFILES_DEST="$dest" ;;
         *)   MAP_KEYS+=("$key"); MAP_DESTS+=("$dest") ;;
     esac
 done < "$MAPPINGS_FILE"
+
+if [ -n "$BAD_MAPPING" ]; then
+    log "ERROR: $BAD_MAPPING"
+    printf '%s\n' "$BAD_MAPPING" >&2
+    # A dry run is there to check the file: it says so, without an alert.
+    [ "$DRY_RUN" -eq 0 ] && notify critical "Backup unavailable" "$BAD_MAPPING"
+    exit 1
+fi
 
 log "CONFIG: ${#MAP_KEYS[@]} explicit mapping(s), catch-all='${CATCHALL_DEST:-none}', root='${ROOTFILES_DEST:-none}'"
 

@@ -146,7 +146,9 @@ photos   ->  /my-files/Family pictures
 ```
 
 `*` is the catch-all (`%name%` expands to the folder name); `.` covers files
-sitting loose at the source root.
+sitting loose at the source root. A destination starts with `/`: a line
+without it stops the run (dry run included), naming that line of
+`mappings.conf`.
 
 Check your rules without transferring anything:
 
