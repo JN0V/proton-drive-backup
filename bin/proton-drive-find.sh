@@ -644,6 +644,21 @@ trash_report() {
     [ "$failed" -eq 0 ]
 }
 
+# --- Index age ----------------------------------------------------------------
+# age_note BUILT: says on stderr when the index was built (BUILT, epoch seconds,
+# as index.meta records it), and flags it past STALE_DAYS. Silent when BUILT is
+# missing or not a number. Both a search and --have print it: an answer read from
+# the index is only as current as the index.
+age_note() {
+    local built="$1" age_days note
+    [ -n "$built" ] && [[ "$built" =~ ^[0-9]+$ ]] || return 0
+    age_days=$(( ( $(date +%s) - built ) / 86400 ))
+    note="index from $(date -d "@$built" '+%Y-%m-%d %H:%M')"
+    [ "$age_days" -ge "$STALE_DAYS" ] && \
+        note="$note — ${age_days} days old, consider --refresh"
+    printf '\n  %s\n\n' "$note" >&2
+}
+
 # --- Live search --------------------------------------------------------------
 if [ "$LIVE" -eq 1 ]; then
     need_session
@@ -658,6 +673,8 @@ fi
 if [ "$HAVE" -eq 1 ]; then
     [ ${#TERMS[@]} -gt 0 ] || { echo "--have needs at least one file." >&2; exit 2; }
     [ -s "$INDEX" ] || { echo "No index yet: build one with --refresh." >&2; exit 1; }
+    # The age of the active part of the index: trash lines never count here.
+    [ -f "$INDEX_META" ] && age_note "$(sed -n 's/^built=//p' "$INDEX_META")"
     have_files "${TERMS[@]}"
     rc=$?
     missing_note
@@ -688,13 +705,7 @@ if [ -f "$INDEX_META" ]; then
     fi
 fi
 
-if [ -n "$BUILT" ] && [[ "$BUILT" =~ ^[0-9]+$ ]]; then
-    AGE_DAYS=$(( ( $(date +%s) - BUILT ) / 86400 ))
-    NOTE="index from $(date -d "@$BUILT" '+%Y-%m-%d %H:%M')"
-    [ "$AGE_DAYS" -ge "$STALE_DAYS" ] && \
-        NOTE="$NOTE — ${AGE_DAYS} days old, consider --refresh"
-    printf '\n  %s\n\n' "$NOTE" >&2
-fi
+age_note "$BUILT"
 
 # Asking for a subtree the index never covered would otherwise return an empty
 # result that reads like "the file is not on the Drive".
