@@ -45,6 +45,12 @@ content (corrupt, truncated, misnamed) fails *the entire batch*. The script
 detects that specific error and retries only that batch with
 `--skip-thumbnails`, rather than disabling thumbnails everywhere.
 
+**200 entries per upload call.** A folder is sent 200 entries at a time: one
+call holding tens of thousands of paths overflows Linux's 2 MB limit on
+arguments and never starts, while 200 paths of 4 096 bytes, the longest
+allowed, stay under half of it. A failed call does not stop the next ones; the
+folder counts as one failed destination unless every call succeeded.
+
 **Remote rename detection.** The CLI addresses nodes by path only — passing a
 UID yields `Path "<uid>" not supported`. A folder renamed on the Drive side
 leaves its path vacant, and a naive backup would recreate it and re-upload
