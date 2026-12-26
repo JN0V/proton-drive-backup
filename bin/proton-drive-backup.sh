@@ -156,6 +156,10 @@ fi
 # Two parallel arrays rather than an associative one: we want the display order
 # to stay stable and identical to the file.
 declare -a MAP_KEYS=() MAP_DESTS=()
+# MAP_LINES[i]: the line number of MAP_KEYS[i] in the file, for the dry run.
+# IGNORED_REPORT: the lines the loop drops, as the file has them.
+declare -a MAP_LINES=()
+IGNORED_REPORT=""
 CATCHALL_DEST=""
 ROOTFILES_DEST=""
 LINE_NO=0
@@ -163,6 +167,7 @@ BAD_MAPPING=""
 
 while IFS= read -r line || [ -n "$line" ]; do
     LINE_NO=$((LINE_NO + 1))
+    raw_line="$line"
     # Strip trailing comments and surrounding whitespace
     line="${line%%#*}"
     line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
@@ -170,7 +175,11 @@ while IFS= read -r line || [ -n "$line" ]; do
 
     case "$line" in
         *"->"*) ;;
-        *) log "CONFIG: line ignored (no '->'): $line"; continue ;;
+        *)
+            log "CONFIG: line ignored (no '->'): $line"
+            IGNORED_REPORT="$IGNORED_REPORT
+  • line $LINE_NO: $raw_line"
+            continue ;;
     esac
 
     key="${line%%->*}"
@@ -180,6 +189,8 @@ while IFS= read -r line || [ -n "$line" ]; do
 
     if [ -z "$key" ] || [ -z "$dest" ]; then
         log "CONFIG: incomplete line ignored: $line"
+        IGNORED_REPORT="$IGNORED_REPORT
+  • line $LINE_NO: $raw_line"
         continue
     fi
 
@@ -196,7 +207,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     case "$key" in
         '*') CATCHALL_DEST="$dest" ;;
         '.') ROOTFILES_DEST="$dest" ;;
-        *)   MAP_KEYS+=("$key"); MAP_DESTS+=("$dest") ;;
+        *)   MAP_KEYS+=("$key"); MAP_DESTS+=("$dest"); MAP_LINES+=("$LINE_NO") ;;
     esac
 done < "$MAPPINGS_FILE"
 
@@ -352,6 +363,23 @@ if [ "$DRY_RUN" -eq 1 ]; then
     done
     if [ -n "$SKIPPED_REPORT" ]; then
         printf '\n  Skipped:%s\n' "$SKIPPED_REPORT"
+    fi
+    # A rule matches when a directory of that exact name sits directly in the
+    # source root, the test the job list uses: an empty folder matches. Without
+    # this list, its folder would go to the catch-all without a word.
+    UNUSED_REPORT=""
+    for i in "${!MAP_KEYS[@]}"; do
+        key="${MAP_KEYS[$i]}"
+        if [[ "$key" == */* || "$key" == ".." ]] || [ ! -d "$SOURCE_ROOT/$key" ]; then
+            UNUSED_REPORT="$UNUSED_REPORT
+  • line ${MAP_LINES[$i]}: $key → ${MAP_DESTS[$i]}"
+        fi
+    done
+    if [ -n "$UNUSED_REPORT" ]; then
+        printf '\n  Mappings that match no folder:%s\n' "$UNUSED_REPORT"
+    fi
+    if [ -n "$IGNORED_REPORT" ]; then
+        printf '\n  Lines ignored:%s\n' "$IGNORED_REPORT"
     fi
     printf '\n  %d destination(s).\n\n' "${#JOB_SRCS[@]}"
     # Every run logs how it ended; the watchdog skips this one.
