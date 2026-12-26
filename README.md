@@ -168,6 +168,12 @@ Backup plan (dry run, no transfer):
   2 destination(s).
 ```
 
+A rule whose folder is not directly in the source root is listed under
+`Mappings that match no folder:`, with its line number, since its folder
+would otherwise go to the catch-all without a word. A line the script drops
+(no `->`, a side missing, or a `#` that cuts it, as in `C# code -> …`) is
+listed whole under `Lines ignored:`; comments and blank lines are not.
+
 ## Running it by hand
 
 The timer's job is the daily run, but the script is usable on its own:
