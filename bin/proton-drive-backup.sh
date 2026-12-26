@@ -676,6 +676,9 @@ ensure_remote_path() {
 # whether to retry, while still keeping it in the log.
 UPLOAD_OUT="$(mktemp)"
 trap 'rm -f "$UPLOAD_OUT"' EXIT
+# Paths per upload call: 200 paths of 4096 bytes, the longest Linux allows,
+# stay under half of the 2 MB limit on arguments, whatever the names.
+UPLOAD_BATCH=200
 START=$(date +%s)
 FAILED=0
 DONE=0
@@ -752,34 +755,45 @@ for i in "${!JOB_SRCS[@]}"; do
     # create-new-revision, not replace: replace trashes the remote file and
     # uploads a new node, so every modified file loses its UID and its history
     # and leaves a copy in the trash, run after run. A revision keeps the node.
-    if "$PROTON_DRIVE" filesystem upload \
-        --file-conflict-strategy create-new-revision \
-        --folder-conflict-strategy merge \
-        "${items[@]}" "$dest" > "$UPLOAD_OUT" 2>&1; then
-        cat "$UPLOAD_OUT" >> "$LOG_FILE"
+    # Items go UPLOAD_BATCH at a time: one call holding a folder of tens of
+    # thousands of files overflows the kernel's limit on arguments and never
+    # starts. A failed call does not stop the next ones; the destination is
+    # done only when every call succeeded, and counts once in the failures.
+    dest_ok=1
+    for (( b = 0; b < ${#items[@]}; b += UPLOAD_BATCH )); do
+        batch=("${items[@]:b:UPLOAD_BATCH}")
+        if "$PROTON_DRIVE" filesystem upload \
+            --file-conflict-strategy create-new-revision \
+            --folder-conflict-strategy merge \
+            "${batch[@]}" "$dest" > "$UPLOAD_OUT" 2>&1; then
+            cat "$UPLOAD_OUT" >> "$LOG_FILE"
+        else
+            cat "$UPLOAD_OUT" >> "$LOG_FILE"
+            # A single file with an image extension but invalid content
+            # (corrupt, truncated, misnamed) fails the whole call. Rather than
+            # disabling thumbnails everywhere, retry that call without them.
+            if grep -q 'Failed to generate thumbnails' "$UPLOAD_OUT"; then
+                log "  Thumbnail generation failed on one file: retrying without thumbnails."
+                if "$PROTON_DRIVE" filesystem upload \
+                    --skip-thumbnails \
+                    --file-conflict-strategy create-new-revision \
+                    --folder-conflict-strategy merge \
+                    "${batch[@]}" "$dest" >> "$LOG_FILE" 2>&1; then
+                    log "  OK without thumbnails."
+                else
+                    log "  FAILED: transfer to $dest (even without thumbnails)"
+                    dest_ok=0
+                fi
+            else
+                log "  FAILED: transfer to $dest"
+                dest_ok=0
+            fi
+        fi
+    done
+    if [ "$dest_ok" -eq 1 ]; then
         DONE=$((DONE+1))
     else
-        cat "$UPLOAD_OUT" >> "$LOG_FILE"
-        # A single file with an image extension but invalid content (corrupt,
-        # truncated, misnamed) fails the whole batch. Rather than disabling
-        # thumbnails everywhere, retry without them only in that case.
-        if grep -q 'Failed to generate thumbnails' "$UPLOAD_OUT"; then
-            log "  Thumbnail generation failed on one file: retrying without thumbnails."
-            if "$PROTON_DRIVE" filesystem upload \
-                --skip-thumbnails \
-                --file-conflict-strategy create-new-revision \
-                --folder-conflict-strategy merge \
-                "${items[@]}" "$dest" >> "$LOG_FILE" 2>&1; then
-                log "  OK without thumbnails."
-                DONE=$((DONE+1))
-            else
-                log "  FAILED: transfer to $dest (even without thumbnails)"
-                FAILED=$((FAILED+1))
-            fi
-        else
-            log "  FAILED: transfer to $dest"
-            FAILED=$((FAILED+1))
-        fi
+        FAILED=$((FAILED+1))
     fi
 done
 shopt -u dotglob nullglob
