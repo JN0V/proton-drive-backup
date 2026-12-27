@@ -13,6 +13,7 @@ sources:
   - systemd/proton-drive-backup-check.service
   - systemd/proton-drive-backup-check.timer
 checked: b934c55
+judged-in-parts: c1cbfc1
 -->
 # proton-drive-backup
 

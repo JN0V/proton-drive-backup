@@ -5,6 +5,7 @@ sources:
   - bin/proton-drive-find.sh
   - systemd/proton-drive-backup.timer
 checked: b934c55
+judged-in-parts: c1cbfc1
 -->
 # Design notes
 
